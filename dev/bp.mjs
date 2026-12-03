@@ -77,14 +77,17 @@ function marg(c, pf, mf, n) {
 }
 // messages: msg[k][i] = prob filled sent from line k to its cell i (extrinsic)
 const msgR = new Float64Array(S).fill(0.5), msgC = new Float64Array(S).fill(0.5); // from row / from col
+if (process.env.BSEED) { let z = +process.env.BSEED; const rr = () => (z = (Math.imul(z, 1103515245) + 12345) >>> 0) / 2 ** 32; const A = +(process.env.BAMP ?? 0.8); for (let i = 0; i < S; i++) { msgR[i] = 0.5 + A * (rr() - 0.5); msgC[i] = 0.5 + A * (rr() - 0.5); } }
 const fx = new Uint8Array(S);
+const hf = new Float64Array(S); const RE = +(process.env.RE ?? 0);
+const lg = (p) => Math.log(p / (1 - p)), sg = (x) => 1 / (1 + Math.exp(-x));
 const pf = new Float64Array(81), mf = new Float64Array(81);
 const clamp = (v) => (v < 1e-9 ? 1e-9 : v > 1 - 1e-9 ? 1 - 1e-9 : v);
 function bpIter() {
   let delta = 0;
   for (let k = 0; k < N; k++) {
     const ix = idx[k], n = ix.length, inn = k < H ? msgC : msgR, out = k < H ? msgR : msgC;
-    for (let i = 0; i < n; i++) { const c = ix[i]; pf[i] = fx[c] ? (fx[c] === 1 ? 1 : 0) : inn[c]; }
+    for (let i = 0; i < n; i++) { const c = ix[i]; pf[i] = fx[c] ? (fx[c] === 1 ? 1 : 0) : (RE ? clamp(sg(lg(clamp(inn[c])) + hf[c])) : inn[c]); }
     if (!marg(clues[k], pf, mf, n)) return -1;
     for (let i = 0; i < n; i++) {
       const c = ix[i];
@@ -187,7 +190,9 @@ if (process.env.DEC) {
     }
     let nk = 0; for (let i = 0; i < S; i++) if (fx[i]) nk++;
     if (process.env.DBG) console.error('round', round, 'bp', tot, 'known', nk, 'k', k, 'flips', flips);
-    if (!ok) { console.log(W, H, 'DEC dead at round', round, 'known', nk, 'bp', tot); process.exit(0); }
+    if (!ok) {
+      if (process.env.OUT) { const o = []; for (let i = 0; i < S; i++) { if (fx[i]) o.push(fx[i] === 1 ? 1 : 0); else { const a = clamp(msgR[i]), b = clamp(msgC[i]); const od = (a / (1 - a)) * (b / (1 - b)); o.push(od / (1 + od)); } } (await import('node:fs')).writeFileSync(process.env.OUT, JSON.stringify(o)); }
+      console.log(W, H, 'DEC dead at round', round, 'known', nk, 'bp', tot); process.exit(0); }
   }
   console.log(W, H, check(fx) ? 'DEC SOLVED' : 'DEC wrong', 'bp', tot, 'flips', flips);
   process.exit(0);
@@ -198,8 +203,9 @@ for (let it = 0; it < ITER; it++) {
   const g = new Uint8Array(S); let conf = 0;
   for (let i = 0; i < S; i++) {
     let o;
-    if (fx[i]) g[i] = fx[i]; else { const a = clamp(msgR[i]), b = clamp(msgC[i]); const odds = (a / (1 - a)) * (b / (1 - b)); g[i] = odds > 1 ? 1 : 2; if (odds > 1e4 || odds < 1e-4) conf++; }
+    if (fx[i]) g[i] = fx[i]; else { const a = clamp(msgR[i]), b = clamp(msgC[i]); const odds = (a / (1 - a)) * (b / (1 - b)) * Math.exp(hf[i]); g[i] = odds > 1 ? 1 : 2; if (odds > 1e4 || odds < 1e-4) conf++; }
   }
+  if (RE) for (let i = 0; i < S; i++) hf[i] += RE * (lg(clamp(msgR[i])) + lg(clamp(msgC[i])) + hf[i]) * 0 + RE * Math.sign(lg(clamp(msgR[i])) + lg(clamp(msgC[i])) + hf[i]);
   if (it % 10 === 0 && process.env.DBG) console.error(it, 'delta', d.toFixed(4), 'conf', conf, 'valid', check(g));
   if (check(g)) { console.log(W, H, 'BP solved at', it); process.exit(0); }
 }

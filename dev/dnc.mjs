@@ -52,13 +52,16 @@ const pr = new Float64Array(S), pc = new Float64Array(S);
 // deterministic init
 let seed = +(process.argv[5] ?? 12345);
 const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32);
-for (let i = 0; i < S; i++) { xr[i] = rnd(); xc[i] = rnd(); }
+const AMP = +(process.env.AMP ?? 1);
+for (let i = 0; i < S; i++) { xr[i] = 0.5 + AMP * (rnd() - 0.5); xc[i] = 0.5 + AMP * (rnd() - 0.5); }
+if (process.env.INITPL) { const pl = readFileSync(process.env.INITPL, 'utf8').trim().split('\n').join(''); const K = +(process.env.FLIPS ?? 0); for (let i = 0; i < S; i++) xr[i] = xc[i] = pl[i] === '#' ? 1 : 0; for (let t = 0; t < K; t++) { const i = Math.floor(rnd() * S); xr[i] = xc[i] = 1 - xr[i]; } }
 if (process.env.INIT) { const v = JSON.parse(readFileSync(process.env.INIT, 'utf8')); const MIX = +(process.env.MIX ?? 1); for (let i = 0; i < S; i++) { xr[i] = MIX * v[i] + (1 - MIX) * xr[i]; xc[i] = MIX * v[i] + (1 - MIX) * xc[i]; } }
 const w = new Float64Array(81), b = new Uint8Array(81);
+const BIASV = process.env.BIAS ? JSON.parse(readFileSync(process.env.BIAS, 'utf8')) : null, LAM = +(process.env.LAM ?? 0.5);
 function PD(ar, ac, outr, outc) {
   for (let k = 0; k < N; k++) {
     const ix = idx[k], n = ix.length, src = k < H ? ar : ac, dst = k < H ? outr : outc;
-    for (let i = 0; i < n; i++) w[i] = 2 * src[ix[i]] - 1;
+    for (let i = 0; i < n; i++) w[i] = 2 * src[ix[i]] - 1 + (BIASV ? LAM * (2 * BIASV[ix[i]] - 1) : 0);
     proj(clues[k], w, b, n);
     for (let i = 0; i < n; i++) dst[ix[i]] = b[i];
   }
@@ -72,19 +75,20 @@ function projSet(k0, k1, src, dst) {
     for (let i = 0; i < n; i++) dst[ix[i]] = b[i];
   }
 }
-const CL = +(process.env.CL ?? 99);
+const CL = +(process.env.CL ?? 99), ROUND = +(process.env.ROUND ?? 0);
 const MODE = process.env.MODE ?? 'J';
 let it;
 PD(xr, xc, pr, pc);
 for (it = 0; it < MAXIT; it++) {
   let bad = 0;
   for (let i = 0; i < S; i++) if (pr[i] !== pc[i]) bad++;
-  if (it % 500 === 0) console.error(it, bad);
+  if (it % (+(process.env.EV ?? 500)) === 0) console.error(it, bad);
   if (bad === 0) break;
   if (MODE === 'J') {
     for (let i = 0; i < S; i++) {
       const ar = 2 * pr[i] - xr[i], ac = 2 * pc[i] - xc[i];
-      const m = (ar + ac) / 2;
+      let m = (ar + ac) / 2;
+      if (ROUND) m = m > 0.5 ? 1 : 0;
       xr[i] += beta * (m - pr[i]);
       xc[i] += beta * (m - pc[i]);
       if (CL < 9) { if (xr[i] < -CL) xr[i] = -CL; else if (xr[i] > 1 + CL) xr[i] = 1 + CL; if (xc[i] < -CL) xc[i] = -CL; else if (xc[i] > 1 + CL) xc[i] = 1 + CL; }
@@ -120,4 +124,5 @@ for (it = 0; it < MAXIT; it++) {
 if (it < 0) it = -it - 1;
 if (process.env.MAP) { const acc = new Float64Array(S); for (let t = 0; t < 2000; t++) { for (let i = 0; i < S; i++) { const m = (2 * pr[i] - xr[i] + 2 * pc[i] - xc[i]) / 2; xr[i] += beta * (m - pr[i]); xc[i] += beta * (m - pc[i]); } PD(xr, xc, pr, pc); for (let i = 0; i < S; i++) if (pr[i] !== pc[i]) acc[i]++; }
   for (let y = 0; y < H; y++) { let r = ''; for (let x = 0; x < W; x++) { const v = acc[y * W + x] / 2000; r += v < 0.02 ? '.' : v < 0.1 ? ':' : v < 0.3 ? 'o' : '@'; } console.log(r, clues[y].join(' ')); } }
+if (process.env.PL && it < MAXIT) { const pl = readFileSync(process.env.PL, 'utf8').trim().split('\n').join(''); let d = 0; for (let i = 0; i < S; i++) if ((pl[i] === '#') !== (pr[i] === 1)) d++; console.error('hamming to planted', d); }
 console.log(W, H, 'iters', it, it < MAXIT ? 'SOLVED' : 'FAIL');

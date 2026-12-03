@@ -125,6 +125,7 @@ const xr = new Float64Array(S), xc = new Float64Array(S), pr = new Float64Array(
 let seed = +(process.argv[8] ?? 12345);
 const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32);
 for (let i = 0; i < S; i++) { xr[i] = rnd(); xc[i] = rnd(); }
+if (process.env.INIT) { const v = JSON.parse(readFileSync(process.env.INIT, 'utf8')); for (let i = 0; i < S; i++) xr[i] = xc[i] = v[i]; }
 const w = new Float64Array(81), b = new Uint8Array(81);
 function PD() {
   for (let k = 0; k < N; k++) {
