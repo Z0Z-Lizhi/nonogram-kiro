@@ -18,9 +18,9 @@ Step by step on fresh-1..100 (sets fully solved): readable v1 + BP re-run (`dev/
 
 ### Why the BP re-run helps (FEAT-004 diagnosis)
 
-Why the BP re-run helps: on hard puzzles BP does not converge (message change per sweep stays around 5e-3 instead of dropping to 1e-5), and its rounded beliefs agree with the planted grid in only 79-96% of cells, against 97-99% on puzzles DnC solves. DnC success follows that accuracy. A DnC start of 0.4*planted + 0.6*random solves in 10-30 iterations, so the basin is reachable when the start carries enough information. Re-running BP with weak evidence gives each restart a different BP fixed point. Random evidence (0.5 + 0.2*(random-0.5)) works almost as well (24 vs 27-31 of 64 on the hard pool), so most of the gain is that diversity.
+On hard puzzles BP does not converge (message change per sweep stays around 5e-3 instead of dropping to 1e-5), and its rounded beliefs agree with the planted grid in only 79-96% of cells, against 97-99% on puzzles DnC solves. DnC success follows that accuracy. A DnC start of 0.4*planted + 0.6*random solves in 10-30 iterations, so the basin is reachable when the start carries enough information. Re-running BP with weak evidence gives each restart a different BP fixed point. Random evidence (0.5 + 0.2*(random-0.5)) works almost as well (24 vs 27-31 of 64 on the hard pool), so most of the gain is that diversity.
 
-v2 details follow.
+### Earlier versions
 
 v1 (`dev/solver.js`) packed the same way is 1455 B. v2's BP is about 3x slower per line than v1's, which costs about 2 s per set.
 
@@ -34,6 +34,8 @@ v1 (`dev/solver.js`) packed the same way is 1455 B. v2's BP is about 3x slower p
 |---|---|---|
 | v1 `dev/solver.js` packed as is | 1455 B | 38/50 fresh |
 | v2 `dev/golf.js` (exact BP + DnC) | 1088 B | 37/50 fresh, 8/10 holdout |
+| v3 `dev/golf2.js` (v2 + BP re-run with DnC evidence) | 1149 B | 43/50 fresh, 8/10 holdout |
+| v4 `dev/golf3.js` (v3 + two-pass budget, BP counted at real cost, T 2.7e8) | 1184 B | 45/50 fresh, 88/100 on fresh-1..100 |
 | `dev/golf_sbp.js`: BP replaced by sampled line patterns (F in log-sum-exp mode + stochastic backtrack) | 916 B | 0/24 fresh-1..24, practice 9/10 |
 | `dev/golf_dnc.js`: pure DnC from uniform random starts | 809 B | 2/50 fresh (4/24 with longer or no restart caps) |
 
@@ -42,6 +44,15 @@ BP costs about 280 B packed, and dropping it costs more than 30 sets of 50, so 8
 v2 failures in fresh-1..60, all 40-70 tier puzzles: s1 i007, s4 i007, s5 i009, s6 i009, s7 i009, s8 i009, s16 i010, s18 i007, s21 i008, s23 i009, s31 i007, s42 i010, s44 i007 i009, s53 i007, s60 i009 (v1 failed s4 i006, s5 i009, s7 i009 i010, s8 i009, s16 i010, s18 i007, s21 i008, s23 i009, s31 i007, s33 i010, s42 i010, s44 i009, s52 i010, s53 i007, s60 i009).
 
 ## Findings so far
+
+FEAT-004 (2026-12-03), measured with `dev/exp.js` (single-puzzle driver with knobs) on planted puzzles drawn by `dev/genp.mjs` (same generator code, planted grid kept), sets: L200 = 200 puzzles 60-70 at density 0.49-0.53, hardL = its 39 hardest, H2 = 64 hard ones at 0.49-0.495:
+- DnC success follows BP accuracy. BP rounded beliefs agree with the planted grid in 97-99% of cells on puzzles DnC solves, 77-96% on the hard ones, where BP also does not converge. On restarts, P(success) is 24% when the rounded beliefs violate 0-3 lines, 15-17% at 4-16, 4% at 17-32, 1% above.
+- BP with weak correct evidence (0.45/0.55 from the planted grid, even with 20% of it flipped at random) reaches 99.6% accuracy. Evidence from the DnC iterate is only about 67% correct with structured errors, so it does not do that, but it moves BP to new fixed points: that is the v3/v4 gain (L200 failures at 1.2e8 units: 18/200 without, 4-9/200 with). Random evidence gives most of the same gain. Evidence strength 0.15-0.2 was a little better than 0.1 on hardL (22-23 vs 30 failures over 4 seeds), but full fresh-1..100 runs could not tell them apart (86-89 sets for every variant and seed).
+- No gain (fresh or hardL, within noise): evidence from the lowest-mismatch iterate (worse), time-averaged iterates, binary projections, accumulated evidence, anti-evidence on alternate restarts (worse), BP restarted from flat messages, tempered BP (lower accuracy), stronger or weaker damping, fewer initial BP sweeps (100-150: worse), restart caps 200-4000, beta 0.3-1.0, Gauss-Seidel line order, swapped RRR order, direct two-set RRR (fails), binary concur, init amplitude, BP-confidence concur weights, persistent BP prior in the projection (kills DnC when coupled), early abort of restarts whose mismatch at iteration 100 is above S/100, skipping DnC when the rounded beliefs violate many lines, repeating DnC from good beliefs, hill-climbing evidence to lower violations, clamping stable cells or BP-confident cells (also with oracle values), BP decimation with or without DFS backtracking, exact repair (line propagation + DFS) around low-mismatch DnC states or low-violation BP states (contradiction at once: these are false near-solutions), budget continuation between the two passes.
+- CaDiCaL (python-sat, block-start encoding) needs 117 s on a 60-70 puzzle that DnC solves in 50 iterations; 6 s on a 50x47 one. Exact search is not an option at this size.
+- Budget: the remaining failures need 1e8-6e8 units each (2 of 7 not solved at 7e8), so doubling the budget fixes about 2 of 9. The readable `dev/solver3.js` (v1 BP, about 2x faster per sweep than the golfed HMM) at 2.5e8 scored 90/100 against 88/100 for v4.
+
+Earlier findings (FEAT-002/003):
 
 - Per-puzzle difficulty, 60-70 tier of fresh-1..30 (120 puzzles): at 4.5e7 units per puzzle (the in-set share) 109-112 of 120 solve; at 1e8, 112/120; giving the 8 failures 4e8 each solves only 2 more. A few percent of big puzzles need far more than 100 restarts, so faster code alone cannot reach 49/50.
 - On 14 hard instances, none of these raised the success rate: DnC cap 3000 or 20000 instead of 800 (runs stagnate), belief mix 0, 0.5 or 0.7, beta 0.25, per-iteration noise, clipped/tanh/cubic projection weights, adaptive per-line concur weights, soft projections (BP line marginals at temperature 1/4, 1/10), reinforced BP.
@@ -65,9 +76,10 @@ v2 failures in fresh-1..60, all 40-70 tier puzzles: s1 i007, s4 i007, s5 i009, s
 - `dev/run.sh main.ts IN OUT`: runs one set, checks it with the official checker, reports time
 - `dev/fresh.sh main.ts A B`: runs many sets in parallel and summarizes
 - `dev/pack.mjs SRC OUT`: terser + Brotli, writes the self-extracting `main.ts` (terser lives in `/projects/sandbox/work/node_modules`, not in the repo); `dev/golf.js` is the source of the current `main.ts`
+- `dev/exp.js puzzle.txt`: single-puzzle BP + DnC driver for experiments (env knobs EM, SWD, CNT, CP, BT, MX, PL=planted grid, BPQ/MAP for BP accuracy); `dev/genp.mjs OUT N DLO DHI SEED`: draws 60-70 puzzles with the generator's code and keeps the planted grid
 - `dev/dnc.mjs`, `dev/hy.mjs`, `dev/hy2.mjs`, `dev/bp.mjs`: algorithm experiments; `dev/planted.ts`: dumps the planted grid of a fresh instance
 
 ## Next steps
 
-1. Look for a method that solves the remaining 3-7% of 60-70 puzzles; restart-based DnC is at its limit.
-2. Size: 1088 B now. Getting to 850 B needs a BP that is about 240 B smaller packed, or a different algorithm. Golf candidates that are left: shared slack computation for F and M, no reversed copies in M, a cheaper NaN guard in the message update.
+1. The tail (about 3% of 60-70 puzzles, 12 of 100 sets) needs a new idea; every restart, BP and repair variant tried in FEAT-004 is within noise of v4.
+2. Size: 1184 B. 850 B needs roughly 330 B less, which BP's share alone (about 280 B) does not allow.
