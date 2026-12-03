@@ -2,17 +2,34 @@
 
 ## Current best version
 
-`main.ts`, v1 (readable, not compressed; source copy `dev/solver.js`): belief propagation (300 damped sum-product sweeps of line marginals) gives cell beliefs, then divide-and-concur (RRR, beta 0.5) restarts from 0.3*belief + 0.7*random, 800 iterations per restart. Line DPs use shared typed-array scratch (about 2x faster than `dev/g1.js`). Budget `NG_WORK` = 2e8 work units per set (one unit = one cell in one DnC iteration, a BP sweep costs 3 per cell); puzzles run smallest first, each gets an equal share of what is left. LCG seed 12345, no clock.
+`main.ts`, v2: the v1 algorithm hand-golfed (`dev/golf.js`) and packed by `dev/pack.mjs` (terser, then Brotli quality 11) into a 1088 B self-extracting file. Belief propagation (300 damped sum-product sweeps of exact line marginals, now from a pattern HMM indexed by stay count) gives cell beliefs, then divide-and-concur (RRR, beta 0.5) restarts from 0.3*belief + 0.7*random, 800 iterations per restart. Budget 2e8 work units per set (one unit = one cell in one DnC iteration, a BP sweep costs 3 per cell), shared over the puzzles in id order (that is tier order), unused work carries over. Park-Miller PRNG seed 1, no clock. Rebuild with `node dev/pack.mjs dev/golf.js main.ts` (byte-identical output).
 
-| Metric | Target | Measured (v1, 2026-12-03) |
+| Metric | Target | Measured (v2 packed `main.ts`, 2026-12-03) |
 |---|---|---|
-| 1. Practice set | 10/10 | **10/10** (2.1 s) |
-| 2. Fresh sets | >= 49/50 | **38/50** on fresh-1..50, 7/10 on holdout fresh-51..60 (not met) |
-| 3. Determinism | byte-identical | two runs of practice and of fresh-7: `diff -r` empty |
-| 4. Time per set | <= 30 s | worst single runs 23.5 s (fresh-7), 22.8 s (fresh-31), 22.2 s (fresh-21); about 8.4e6 work units/s locally |
-| 5. Size | <= 850 B (target 650) | 4.6 kB readable; terser + Brotli about 1352 B raw (not packed yet) |
+| 1. Practice set | 10/10 | **10/10** (4.3 s) |
+| 2. Fresh sets | >= 49/50 | **37/50** on fresh-1..50, 8/10 on holdout fresh-51..60 (not met; v1 had 38/50 and 7/10, same 45/60 total) |
+| 3. Determinism | byte-identical | two runs of practice and of fresh-16: `diff -r` empty |
+| 4. Time per set | <= 30 s | worst single runs 25.9 s (fresh-42), 25.4 s (fresh-16), 22.0 s (fresh-13) |
+| 5. Size | <= 850 B (target 650) | **1088 B** (not met) |
 
-Failures in fresh-1..60 are all 40-70 tier puzzles: s4 i006, s5 i009, s7 i009 i010, s8 i009, s16 i010, s18 i007, s21 i008, s23 i009, s31 i007, s33 i010, s42 i010, s44 i009, s52 i010, s53 i007, s60 i009.
+v1 (`dev/solver.js`) packed the same way is 1455 B. v2's BP is about 3x slower per line than v1's, which costs about 2 s per set.
+
+### Packed format
+
+`main.ts` is `eval(''+require('zlib').brotliDecompressSync(require('fs').readFileSync(__filename).slice(101,-2)))/*<raw Brotli bytes>*/`. It reads only its own file. Node 22.23.4 strips types from it and runs it as CommonJS (`require` and `__filename` exist); bytes that are not UTF-8 sit inside the block comment, so the parser never sees them. The raw bytes cost 1 B each, against 4/3 B for a base64 string: at this payload the base64 loader gives 1381-1457 B where the raw one gives 1085-1142 B. `dev/pack.mjs` skips payloads that contain `*/`, and also tries `inflateRawSync` (always 20-50 B larger here). The file is binary, so view it with `head -c 101 main.ts`.
+
+### Size versus score (all packed with `dev/pack.mjs`)
+
+| Variant | Size | Score |
+|---|---|---|
+| v1 `dev/solver.js` packed as is | 1455 B | 38/50 fresh |
+| v2 `dev/golf.js` (exact BP + DnC) | 1088 B | 37/50 fresh, 8/10 holdout |
+| `dev/golf_sbp.js`: BP replaced by sampled line patterns (F in log-sum-exp mode + stochastic backtrack) | 916 B | 0/24 fresh-1..24, practice 9/10 |
+| `dev/golf_dnc.js`: pure DnC from uniform random starts | 809 B | 2/50 fresh (4/24 with longer or no restart caps) |
+
+BP costs about 280 B packed, and dropping it costs more than 30 sets of 50, so 850 B is out of reach with this algorithm. The packed DnC skeleton alone (input, output, budget, F, RRR) is about 700 B. A log-domain BP that reuses F's block DP for the forward pass (tried, not kept) came out at 1104 B and 2.5x slower, so the HMM version stayed.
+
+v2 failures in fresh-1..60, all 40-70 tier puzzles: s1 i007, s4 i007, s5 i009, s6 i009, s7 i009, s8 i009, s16 i010, s18 i007, s21 i008, s23 i009, s31 i007, s42 i010, s44 i007 i009, s53 i007, s60 i009 (v1 failed s4 i006, s5 i009, s7 i009 i010, s8 i009, s16 i010, s18 i007, s21 i008, s23 i009, s31 i007, s33 i010, s42 i010, s44 i009, s52 i010, s53 i007, s60 i009).
 
 ## Findings so far
 
@@ -37,9 +54,10 @@ Failures in fresh-1..60 are all 40-70 tier puzzles: s4 i006, s5 i009, s7 i009 i0
 - `dev/gen.sh A B`: draws fresh sets fresh-A..fresh-B with the official generator into `/projects/sandbox/work/fresh/sK`
 - `dev/run.sh main.ts IN OUT`: runs one set, checks it with the official checker, reports time
 - `dev/fresh.sh main.ts A B`: runs many sets in parallel and summarizes
+- `dev/pack.mjs SRC OUT`: terser + Brotli, writes the self-extracting `main.ts` (terser lives in `/projects/sandbox/work/node_modules`, not in the repo); `dev/golf.js` is the source of the current `main.ts`
 - `dev/dnc.mjs`, `dev/hy.mjs`, `dev/hy2.mjs`, `dev/bp.mjs`: algorithm experiments; `dev/planted.ts`: dumps the planted grid of a fresh instance
 
 ## Next steps
 
-1. Pack (terser + Brotli self-extracting loader) to get under 850 B; v1 is about 1352 B compressed, so the code must shrink (drop typed-array scratch where it costs bytes, shorter BP).
-2. Look for a method that solves the remaining 3-7% of 60-70 puzzles; restart-based DnC is at its limit.
+1. Look for a method that solves the remaining 3-7% of 60-70 puzzles; restart-based DnC is at its limit.
+2. Size: 1088 B now. Getting to 850 B needs a BP that is about 240 B smaller packed, or a different algorithm. Golf candidates that are left: shared slack computation for F and M, no reversed copies in M, a cheaper NaN guard in the message update.
