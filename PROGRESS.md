@@ -2,19 +2,23 @@
 
 ## Current best version
 
-`main.ts`, v3: `dev/golf2.js` packed by `dev/pack.mjs` into a 1149 B self-extracting file. Same skeleton as v2 (300 BP sweeps give cell beliefs, then DnC/RRR restarts from 0.3*belief + 0.7*random, 800 iterations each), plus one new step after every failed restart: the DnC iterate q = (row replica + column replica)/2, clipped to [0,1], becomes weak evidence 0.45 + q/10 on each cell, and 30 more BP sweeps run with that evidence from the current messages. This moves BP to a different fixed point, so each restart starts from different beliefs. Budget 2e8 work units per set as before. Rebuild with `node dev/pack.mjs dev/golf2.js main.ts` (byte-identical). Readable equivalent: `dev/solver2.js` (v1 plus the same step; fresh-1..50 43/50, holdout 8/10).
+`main.ts`, v4: `dev/golf3.js` packed by `dev/pack.mjs` into a 1184 B self-extracting file. Algorithm: 300 BP sweeps give cell beliefs, then DnC/RRR restarts from 0.3*belief + 0.7*random, 800 iterations each. After every failed restart, the DnC iterate q = (row replica + column replica)/2, clipped to [0,1], becomes weak evidence 0.45 + q/10 on each cell, and 30 more BP sweeps run with that evidence from the current messages, so the next restart starts from a different BP fixed point. Budget: 2.7e8 work units per set, with a BP sweep counted at 9 units per cell (its real cost relative to a DnC iteration; v2/v3 counted 3). Two passes: every puzzle, in id order, first gets 0.4 of an equal share of what is left; then the unsolved ones split the rest, so one hard puzzle gets about 1.5e8 instead of about 5e7. Rebuild with `node dev/pack.mjs dev/golf3.js main.ts` (byte-identical).
 
-| Metric | Target | Measured (v3 packed `main.ts`, 2026-12-03) |
+| Metric | Target | Measured (v4 packed `main.ts`, 2026-12-03) |
 |---|---|---|
-| 1. Practice set | 10/10 | **10/10** (4.8 s) |
-| 2. Fresh sets | >= 49/50 | **43/50** on fresh-1..50, 8/10 on holdout fresh-51..60 (not met; v2 had 37/50 and 8/10) |
-| 3. Determinism | byte-identical | two runs of practice, and fresh-16 / fresh-42 against the unpacked source: `diff -r` empty |
-| 4. Time per set | <= 30 s | worst single runs 28.1 s (fresh-42, fails one puzzle so it spends the whole budget), 19.7 s (fresh-5), 18.2 s (fresh-7) |
-| 5. Size | <= 850 B (target 650) | **1149 B** (not met) |
+| 1. Practice set | 10/10 | **10/10** (4.9 s) |
+| 2. Fresh sets | >= 49/50 | **45/50** on fresh-1..50, 8/10 on holdout fresh-51..60, 35/40 on fresh-61..100, 88/100 in total (not met; v2 had 37/50) |
+| 3. Determinism | byte-identical | two runs of practice, and fresh-1..100 packed vs unpacked source: `diff -r` empty |
+| 4. Time per set | <= 30 s | worst single runs 25.6 s (fresh-73), 25.5 s (fresh-7), 25.4 s (fresh-42), all sets that spend the whole budget |
+| 5. Size | <= 850 B (target 650) | **1184 B** (not met) |
 
-v3 failures in fresh-1..60: s5 i009, s7 i009, s8 i009, s21 i008, s23 i009, s31 i007, s42 i010, s53 i007, s60 i009 (all 60-70 tier).
+v4 failures in fresh-1..100: s7 i009, s8 i009, s21 i008, s23 i009, s42 i010, s53 i007, s60 i009, s61 i008, s67 i007, s72 i009, s73 i007 i010, s92 i010 (all 60-70 tier).
 
-Why the BP re-run helps (FEAT-004 diagnosis): on hard puzzles BP does not converge (message change per sweep stays around 5e-3 instead of dropping to 1e-5), and its rounded beliefs agree with the planted grid in only 79-96% of cells, against 97-99% on puzzles DnC solves. DnC success follows that accuracy. A DnC start of 0.4*planted + 0.6*random solves in 10-30 iterations, so the basin is reachable when the start carries enough information. Re-running BP with weak evidence gives each restart a different BP fixed point. Random evidence (0.5 + 0.2*(random-0.5)) works almost as well (24 vs 27-31 of 64 on the hard pool), so most of the gain is that diversity.
+Step by step on fresh-1..100 (sets fully solved): readable v1 + BP re-run (`dev/solver2.js`) 86/100; plus two-pass budget (`dev/solver3.js`) 89/100; golfed v4 88/100.
+
+### Why the BP re-run helps (FEAT-004 diagnosis)
+
+Why the BP re-run helps: on hard puzzles BP does not converge (message change per sweep stays around 5e-3 instead of dropping to 1e-5), and its rounded beliefs agree with the planted grid in only 79-96% of cells, against 97-99% on puzzles DnC solves. DnC success follows that accuracy. A DnC start of 0.4*planted + 0.6*random solves in 10-30 iterations, so the basin is reachable when the start carries enough information. Re-running BP with weak evidence gives each restart a different BP fixed point. Random evidence (0.5 + 0.2*(random-0.5)) works almost as well (24 vs 27-31 of 64 on the hard pool), so most of the gain is that diversity.
 
 v2 details follow.
 
