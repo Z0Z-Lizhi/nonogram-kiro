@@ -1,106 +1,61 @@
-// Nonogram solver (readable version): divide-and-concur (RRR) on row/column replicas.
-// Deterministic: fixed-seed init, budget counted in cell-iterations, no clock.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
-const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const BETA = 0.7;
-const TOTAL_WORK = 3.2e8; // cell-iterations for the whole set
-
-const D = new Float64Array(82 * 82), P = new Float64Array(82), LO = new Int32Array(82);
-const wv = new Float64Array(81), bv = new Uint8Array(81);
-
-// nearest valid pattern of clue c to weights w (maximize sum b*w)
-function proj(c: number[], n: number) {
-  const m = c.length;
-  bv.fill(0, 0, n);
-  if (!m) return;
-  for (let i = 0; i < n; i++) P[i + 1] = P[i] + wv[i];
-  const R = n + 1;
-  let tot = -1;
-  for (const l of c) tot += l + 1;
-  const slack = n - tot;
-  let lo = -1;
-  for (let j = 1; j <= m; j++) {
-    const l = c[j - 1], o = j * R, q = o - R;
-    lo += l + 1;
-    let v = -1e18;
-    for (let i = lo; i <= lo + slack; i++) {
-      const u = (j > 1 ? D[q + i - l - 1] : 0) + P[i] - P[i - l];
-      if (u > v) v = u;
-      D[o + i] = v;
-    }
-    LO[j] = lo;
-  }
-  let i = n;
-  for (let j = m; j; j--) {
-    const l = c[j - 1], o = j * R;
-    while (i > LO[j] && D[o + i] === D[o + i - 1]) i--;
-    for (let t = i - l; t < i; t++) bv[t] = 1;
-    i -= l + 1;
-  }
-}
-
-interface Puzzle { id: string; W: number; H: number; clues: number[][] }
-
-function solve(p: Puzzle, budget: number): { out: string; used: number } {
-  const { W, H, clues } = p, S = W * H, N = W + H;
-  const idx: number[][] = [];
-  for (let k = 0; k < N; k++) {
-    const a: number[] = [];
-    if (k < H) for (let i = 0; i < W; i++) a.push(k * W + i);
-    else for (let i = 0; i < H; i++) a.push(i * W + k - H);
-    idx.push(a);
-  }
-  const xr = new Float64Array(S), xc = new Float64Array(S), pr = new Float64Array(S), pc = new Float64Array(S);
-  let seed = 12345;
-  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
-  for (let i = 0; i < S; i++) { xr[i] = rnd(); xc[i] = rnd(); }
-  const PD = () => {
-    for (let k = 0; k < N; k++) {
-      const ix = idx[k], n = ix.length, src = k < H ? xr : xc, dst = k < H ? pr : pc;
-      for (let i = 0; i < n; i++) wv[i] = 2 * src[ix[i]] - 1;
-      proj(clues[k], n);
-      for (let i = 0; i < n; i++) dst[ix[i]] = bv[i];
-    }
-  };
-  PD();
-  let used = 0;
-  while (used < budget) {
-    let bad = 0;
-    for (let i = 0; i < S; i++) if (pr[i] !== pc[i]) bad++;
-    if (!bad) break;
-    for (let i = 0; i < S; i++) {
-      const m = (2 * pr[i] - xr[i] + 2 * pc[i] - xc[i]) / 2;
-      xr[i] += BETA * (m - pr[i]);
-      xc[i] += BETA * (m - pc[i]);
-    }
-    PD();
-    used += S;
-  }
-  let out = '';
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) out += pr[y * W + x] ? '#' : '.';
-    out += '\n';
-  }
-  return { out, used };
-}
-
-const puzzles: Puzzle[] = [];
-for (const id of readdirSync(I).sort()) {
-  let text: string;
-  try { text = readFileSync(join(I, id, 'puzzle.txt'), 'utf8'); } catch { continue; }
-  const L = text.trim().split('\n');
-  const [W, H] = L[0].split(' ').map(Number);
-  puzzles.push({ id, W, H, clues: L.slice(1, 1 + H + W).map((l) => (l.trim() === '0' ? [] : l.trim().split(/\s+/).map(Number))) });
-}
-// smallest first; each gets an equal share of what remains
-puzzles.sort((a, b) => a.W * a.H - b.W * b.H || (a.id < b.id ? -1 : 1));
-let left = TOTAL_WORK;
-puzzles.forEach((p, k) => {
-  const { out, used } = solve(p, left / (puzzles.length - k));
-  left -= used;
-  mkdirSync(join(O, p.id), { recursive: true });
-  writeFileSync(join(O, p.id, 'solution.txt'), out);
-});
+// Readable source of main.ts (v1). BP line marginals -> beliefs; then divide-and-concur (RRR) restarts from
+// 0.3*belief + 0.7*random. Deterministic: LCG seed 12345, budget counted in work units (cells per iteration).
+// F = DnC projection of one line (max-weight pattern DP), M = BP line message (sum-product forward-backward).
+// Scratch buffers are shared typed arrays (no per-call allocation in the hot loops).
+let fs=require('fs'),I=(process.env.MAKEFUN_INPUT_DIR||'/input')+'/',O=(process.env.MAKEFUN_OUTPUT_DIR||'/output')+'/',T=+process.env.NG_WORK||2e8,U=0,Z=12345,
+Q=new Float64Array(99),V=new Float64Array(99),B=new Uint8Array(99),G=new Float64Array(4e3),L=[],
+TT=[],q=new Float64Array(99),g=new Float64Array(99),r=new Float64Array(99),A=new Float64Array(5e3),Bb=new Float64Array(5e3),
+R=()=>(Z=Math.imul(Z,1103515245)+12345>>>0)/2**32,
+K=v=>v<1e-9?1e-9:v>1-1e-9?1-1e-9:v,
+// F(c,w,b,n): pattern for clue c on n cells maximizing sum b*w, written to b
+F=(c,w,b,n)=>{let m=c.length,o=-1,i,j=0,l,v,s=n+1,e,h,u;
+ for(i=0;i<n;i++)Q[i+1]=Q[i]+w[i];
+ for(l of c)o+=l+1;o=n-o;            // o = slack
+ for(L[0]=-1;j<m;j++){l=c[j];e=L[j+1]=L[j]+l+1;v=-1e9;h=j*s+s;
+  for(i=e;i<=e+o;i++){u=(j?G[h-s+i-l-1]:0)+Q[i]-Q[i-l];if(u>v)v=u;G[h+i]=v}}
+ b.fill(0,0,n);
+ for(i=n;j;i-=l+1){l=c[--j];h=j*s+s;while(i>L[j+1]&&G[h+i]==G[h+i-1])i--;b.fill(1,i-l,i)}
+ return b},
+// M(c,p): posterior fill probabilities given priors p (BP line message); NaN when impossible. Returns shared r.
+M=(c,p)=>{let n=p.length,m=c.length,s1=n+1,o=-1,i,j,l,s,e,x,v,t=TT;
+ for(i=0;i<n;i++)q[i]=1-p[i];
+ for(i=0;i<=n;i++)g[i]=0;
+ A[0]=1;for(i=0;i<n;i++)A[i+1]=A[i]*q[i];
+ for(l of c)o+=l+1;o=n-o;
+ for(t[0]=0,j=0;j<m;j++)t[j+1]=t[j]+c[j]+1;   // t[j]: min start of block j
+ // forward A[j+1][e]: blocks 0..j placed in [0,e)
+ for(j=0;j<m;j++){l=c[j];x=0;
+  for(e=t[j]+l;e<=t[j]+l+o;e++){s=e-l;
+   for(i=s,v=j?s?A[j*s1+s-1]*q[s-1]:0:A[s];i<e;)v*=p[i++];
+   A[j*s1+s1+e]=x=x*q[e-1]+v}}
+ // backward B[j][s]: blocks j.. placed in [s,n)
+ Bb[m*s1+n]=1;for(i=n;i--;)Bb[m*s1+i]=Bb[m*s1+i+1]*q[i];
+ for(j=m;j--;){l=c[j];x=0;
+  for(s=t[j]+o;s>=t[j];s--){e=s+l;
+   for(i=s,v=j<m-1?e<n?q[e]*Bb[j*s1+s1+e+1]:0:Bb[m*s1+e];i<e;)v*=p[i++];
+   Bb[j*s1+s]=x=x*q[s]+v}}
+ x=m?Bb[0]:A[n];
+ for(j=0;j<m;j++)for(l=c[j],s=t[j];s<=t[j]+o;s++){e=s+l;
+  for(i=s,v=(j?s?A[j*s1+s-1]*q[s-1]:0:A[s])*(j<m-1?e<n?q[e]*Bb[j*s1+s1+e+1]:0:Bb[m*s1+e]);i<e;)v*=p[i++];
+  g[s]+=v;g[e]-=v}
+ for(i=0,v=0;i<n;i++)r[i]=(v+=g[i])/x;
+ return r},
+P=fs.readdirSync(I).map(d=>{let L=fs.readFileSync(I+d+'/puzzle.txt','utf8').trim().split('\n'),[W,H]=L[0].split(' ').map(Number);
+ return{d,W,H,C:L.slice(1,1+W+H).map(l=>l.split(' ').map(Number).filter(x=>x))}}).sort((x,y)=>x.W*x.H-y.W*y.H);
+// smallest first; each puzzle gets an equal share of the budget left, unused work carries over
+P.map(({d,W,H,C},Q)=>{let S=W*H,N=W+H,E=U+(T-U)/(P.length-Q),
+ X=C.map((_,k)=>[...Array(k<H?W:H)].map((_,i)=>k<H?k*W+i:i*W+k-H)),
+ A0=new Uint8Array(S),A1=new Uint8Array(S),m=[Array(S).fill(.5),Array(S).fill(.5)],k,t,a,b,y,z,u,
+ // D(x,o,g): projection of replica x along rows (o=0) / cols (o=1) into g
+ D=(x,o,g)=>{for(k=o*H;k<(o?N:H);k++){X[k].forEach((c,i)=>V[i]=2*x[c]-1);F(C[k],V,B,X[k].length);X[k].forEach((c,i)=>g[c]=B[i])}return g};
+ // BP: 300 damped sweeps; m[o][c] = message from the line of orientation o into cell c
+ for(t=0;t<300;t++,U+=3*S)X.map((ix,k)=>{let o=k<H?0:1,p=ix.map(c=>m[1-o][c]),r=M(C[k],p);
+  ix.map((c,i)=>{a=K(p[i]);b=K(r[i]);if(b==b)m[o][c]=(m[o][c]+b*(1-a)/(b*(1-a)+a-a*b))/2})});
+ b=m[0].map((v,c)=>(v=K(v)*K(m[1][c]),v/(v+(1-K(m[0][c]))*(1-K(m[1][c])))));a=D(b,0,A0);
+ // RRR restarts (800-iteration cap) until row and column projections agree or the share is spent
+ for(;U<E;){y=b.map(v=>.3*v+.7*R());z=b.map(v=>.3*v+.7*R());
+  for(t=0;t++<800&&U<E;U+=S){a=D(y,0,A0);u=D(z,1,A1);if(a.every((v,i)=>v==u[i]))break;
+   a.forEach((v,i)=>{let n=v-(y[i]+z[i])/2+u[i];y[i]+=(n-v)/2;z[i]+=(n-u[i])/2})}
+  if(t<=800&&U<E)break}
+ fs.mkdirSync(O+d,{recursive:!0});
+ fs.writeFileSync(O+d+'/solution.txt',[...a].map((v,i)=>(v?'#':'.')+(i%W>W-2?'\n':'')).join(''))})
