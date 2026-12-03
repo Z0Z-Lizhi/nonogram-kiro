@@ -2,15 +2,21 @@
 
 ## Current best version
 
-`main.ts`, v2: the v1 algorithm hand-golfed (`dev/golf.js`) and packed by `dev/pack.mjs` (terser, then Brotli quality 11) into a 1088 B self-extracting file. Belief propagation (300 damped sum-product sweeps of exact line marginals, now from a pattern HMM indexed by stay count) gives cell beliefs, then divide-and-concur (RRR, beta 0.5) restarts from 0.3*belief + 0.7*random, 800 iterations per restart. Budget 2e8 work units per set (one unit = one cell in one DnC iteration, a BP sweep costs 3 per cell), shared over the puzzles in id order (that is tier order), unused work carries over. Park-Miller PRNG seed 1, no clock. Rebuild with `node dev/pack.mjs dev/golf.js main.ts` (byte-identical output).
+`main.ts`, v3: `dev/golf2.js` packed by `dev/pack.mjs` into a 1149 B self-extracting file. Same skeleton as v2 (300 BP sweeps give cell beliefs, then DnC/RRR restarts from 0.3*belief + 0.7*random, 800 iterations each), plus one new step after every failed restart: the DnC iterate q = (row replica + column replica)/2, clipped to [0,1], becomes weak evidence 0.45 + q/10 on each cell, and 30 more BP sweeps run with that evidence from the current messages. This moves BP to a different fixed point, so each restart starts from different beliefs. Budget 2e8 work units per set as before. Rebuild with `node dev/pack.mjs dev/golf2.js main.ts` (byte-identical). Readable equivalent: `dev/solver2.js` (v1 plus the same step; fresh-1..50 43/50, holdout 8/10).
 
-| Metric | Target | Measured (v2 packed `main.ts`, 2026-12-03) |
+| Metric | Target | Measured (v3 packed `main.ts`, 2026-12-03) |
 |---|---|---|
-| 1. Practice set | 10/10 | **10/10** (4.3 s) |
-| 2. Fresh sets | >= 49/50 | **37/50** on fresh-1..50, 8/10 on holdout fresh-51..60 (not met; v1 had 38/50 and 7/10, same 45/60 total) |
-| 3. Determinism | byte-identical | two runs of practice and of fresh-16: `diff -r` empty |
-| 4. Time per set | <= 30 s | worst single runs 25.9 s (fresh-42), 25.4 s (fresh-16), 22.0 s (fresh-13) |
-| 5. Size | <= 850 B (target 650) | **1088 B** (not met) |
+| 1. Practice set | 10/10 | **10/10** (4.8 s) |
+| 2. Fresh sets | >= 49/50 | **43/50** on fresh-1..50, 8/10 on holdout fresh-51..60 (not met; v2 had 37/50 and 8/10) |
+| 3. Determinism | byte-identical | two runs of practice, and fresh-16 / fresh-42 against the unpacked source: `diff -r` empty |
+| 4. Time per set | <= 30 s | worst single runs 28.1 s (fresh-42, fails one puzzle so it spends the whole budget), 19.7 s (fresh-5), 18.2 s (fresh-7) |
+| 5. Size | <= 850 B (target 650) | **1149 B** (not met) |
+
+v3 failures in fresh-1..60: s5 i009, s7 i009, s8 i009, s21 i008, s23 i009, s31 i007, s42 i010, s53 i007, s60 i009 (all 60-70 tier).
+
+Why the BP re-run helps (FEAT-004 diagnosis): on hard puzzles BP does not converge (message change per sweep stays around 5e-3 instead of dropping to 1e-5), and its rounded beliefs agree with the planted grid in only 79-96% of cells, against 97-99% on puzzles DnC solves. DnC success follows that accuracy. A DnC start of 0.4*planted + 0.6*random solves in 10-30 iterations, so the basin is reachable when the start carries enough information. Re-running BP with weak evidence gives each restart a different BP fixed point. Random evidence (0.5 + 0.2*(random-0.5)) works almost as well (24 vs 27-31 of 64 on the hard pool), so most of the gain is that diversity.
+
+v2 details follow.
 
 v1 (`dev/solver.js`) packed the same way is 1455 B. v2's BP is about 3x slower per line than v1's, which costs about 2 s per set.
 
