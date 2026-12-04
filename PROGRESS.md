@@ -89,3 +89,7 @@ Earlier findings (FEAT-002/003):
 
 1. The tail (about 3% of 60-70 puzzles, 12 of 100 sets) needs a new idea; every restart, BP and repair variant tried in FEAT-004 is within noise of v4.
 2. Size: 1184 B. 850 B needs roughly 330 B less, which BP's share alone (about 280 B) does not allow.
+
+## FEAT-001 rewrite attempt (2026-12-04, solver branch): 660 B gate not reachable, rewrite discarded
+
+main.ts stays at 3a1938b (1110 B). Size floor check: the BP-free pure DnC skeleton (`dev/golf_dnc.js` with fixed /input and /output paths, packed with RENAME) is about 740 B (737 B in a rough run) and solves 2/50 of fresh-1..50. That floor already exceeds 660 B by about 80 B before any BP or restart logic is added, and BP alone costs about 280 B and is worth about 40 of 50 sets. Merging BP and DnC into one forward-backward routine can save at most part of the BP's 280 B (the F DP is max-plus, the BP pass is sum-product over a different state layout), so the best realistic size for a solver at the 45/50 level is about 950-1000 B. Gate "main.ts <= 660 B with fresh >= 45/50" is therefore not met by any variant known; no new variant was built or committed.
