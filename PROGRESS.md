@@ -98,3 +98,23 @@ main.ts stays at 3a1938b (1110 B). Size floor check: the BP-free pure DnC skelet
 
 Knob sweep on fresh-1..100 with `dev/x1.js` (golf5 plus env knobs EV = evidence half-range, default .05, and DM = message damping divisor, default 2), run by `RUN=run3.sh dev/fresh.sh $PWD/dev/x1.js 1 100` (`dev/run3.sh` and `dev/runsrc.js` run an unpacked source under the shim; use absolute paths). Failed puzzles out of 1000 (sets fully solved): baseline EV .05 DM 2: 13 (88); EV .1 DM 2: 11 (89); EV .15 DM 2: 18 (84); EV .08 DM 3: 21 (83); EV .05 DM 1.5: 11 (90); EV .1 DM 1.5: 13 (88); EV .07 DM 1.5: 13 (88); EV .05 DM 1.25: 17 (85); EV .1 DM 1.25: 15 (86). Differences of 2 puzzles are inside run-to-run noise of earlier findings, and the larger changes are worse, so nothing was packed. No faster-sweep change was made: a real speedup would only help if the unit costs were lowered, which was not done.
 Steering note: the target of main.ts <= 450 B was not attempted; the BP-free DnC skeleton alone is about 740 B (see FEAT-001 section).
+
+## FEAT-003 (2026-12-04, solver branch): 450 B target, built and measured; not reached, main.ts unchanged
+
+Target: main.ts <= 450 B (total <= 530 B), practice 10/10, fresh-1..50 >= 45/50, two byte-identical runs. All sizes below are packed with `dev/mk.sh SRC OUT` (strips the `+(e.KNOB||default)` experiment knobs, then `dev/pack.mjs` with RENAME=3000 SEED=4). Fresh scores come from `dev/sw.sh SRC A B` (runs an unpacked source under the shim, prints solved puzzles and fully solved sets). Times are single runs of fresh-7, the slowest set, on this machine; the current main.ts takes 26.3 s there.
+
+| Variant | Size | Result |
+|---|---|---|
+| `dev/skel.js`: input parse, line index lists, output only, no solving | 344 B | size floor probe (103 B of it is the Brotli loader) |
+| `dev/m1.js`: pure DnC (F from golf_dnc), sin() init, fixed paths | 701 B | 0/8 sets of fresh-1..8, 60/80 puzzles; fresh-1..16 123/160 puzzles, 0 sets |
+| `dev/g6.js`/`dev/r1.js`: one product-form line DP `D` used for BP (sum) and DnC (max-marginals) | 859 B | fresh-1..16 11/16 sets, but 360 s per set (max-marginal DnC is about 30x slower than F) |
+| `dev/g8.js`: `D` limited to the slack window, typed arrays, DnC projection by backtracking `D` in max mode, BP 300 sweeps, no evidence | 938 B | fresh-1..24 12/24 sets (228/240); same with odds clamp 1e2 or 1e4, BP 600 sweeps 13/24, T 4e8 14/24 |
+| `dev/g9.js`: g8 plus v4 evidence feedback (30 BP sweeps per failed restart) | 997 B | fresh-1..24 18/24, fresh-1..50 41/50 (491/500) at T 2e8 |
+| `dev/g10.js`: g9 plus v4 two-pass budget | ~1000 B | fresh-1..50 43/50 at T 2e8, 35.6 s |
+| `dev/g11.js`: g10 with the DP op chosen by a flag instead of a function argument (BP 1.5x faster) | 1030 B | T 2.2e8: practice 10/10 (3.6 s, two runs identical), fresh-1..50 44/50 (494/500), fresh-51..100 44/50 (493/500), fresh-7 29.2 s |
+
+Conclusions:
+- The 450 B gate is out of reach for any solver built from a line DP. The skeleton with no solving at all is 344 B packed, which leaves about 106 B of Brotli output (about 200 minified characters) for the DP, BP and DnC. The DnC line DP F alone is about 330 minified characters, and pure DnC (701 B) is already far below the score gate.
+- The merged BP/DnC routine (one forward DP over blocks placed and prefix length, product form, sum or max) works: g11 matches v4 quality within noise (88/100 vs 88/100 on fresh-1..100) at the same wall time and is 80 B smaller (1030 B vs 1110 B), but it is still below the 45/50 gate on fresh-1..50 (44/50), so main.ts was not replaced.
+- The leaderboard sizes (532 B at rank 50) cannot be explained by this algorithm family; a 532 B full-score entry would need a solver in about 190 B on top of the I/O skeleton.
+- Robustness note for g9..g11 (and v4): if a puzzle's budget share runs out during the initial BP, no DnC iteration runs and the output array is undefined; it does not happen on the tested sets because the small puzzles leave surplus budget.
